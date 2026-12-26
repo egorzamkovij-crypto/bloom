@@ -329,7 +329,7 @@
             [255, 196, 230],
             [255, 252, 254],
           ],
-          contour: [255, 192, 228],
+          contour: [58, 4, 28],
         },
         red: {
           stops: [
@@ -341,7 +341,7 @@
             [255, 214, 224],
             [255, 252, 253],
           ],
-          contour: [255, 176, 190],
+          contour: [56, 3, 10],
         },
         purple: {
           stops: [
@@ -353,7 +353,7 @@
             [248, 226, 255],
             [255, 252, 255],
           ],
-          contour: [232, 184, 255],
+          contour: [36, 6, 62],
         },
         blue: {
           stops: [
@@ -365,7 +365,7 @@
             [232, 246, 255],
             [252, 254, 255],
           ],
-          contour: [176, 226, 255],
+          contour: [8, 22, 62],
         },
         gold: {
           stops: [
@@ -377,7 +377,7 @@
             [255, 244, 206],
             [255, 254, 248],
           ],
-          contour: [255, 232, 156],
+          contour: [56, 30, 4],
         },
       };
 
@@ -972,13 +972,8 @@
                   const dirGlow = clamp01(0.55 - px * 0.36 + py * 0.14);
                   const lipGlow = Math.pow(u, 3.0) * 0.36 * (0.30 + 0.70 * diffuse);
 
-                  // Crisp luminous border highlight on outermost petal glyphs
-                  const borderEdge = SHOW_CONTOUR
-                    ? Math.max(smoothstep(0.88, 1.0, Math.abs(v)), smoothstep(0.89, 0.96, u)) * uFade
-                    : 0;
-                  const contourLift = borderEdge * (0.16 + 0.16 * dirGlow);
-
-                  const raw = (0.06 + 0.56 * diffuse + rim * (0.35 + 0.65 * dirGlow) + lipGlow + innerRimBoost * (0.45 + 0.55 * diffuse)) * baseAO * (0.72 + 0.42 * dirGlow) + contourLift;
+                  // Keep natural 3D lighting so the dark velvet contour carves out each petal cleanly
+                  const raw = (0.06 + 0.58 * diffuse + rim * (0.35 + 0.65 * dirGlow) + lipGlow + innerRimBoost * (0.45 + 0.55 * diffuse)) * baseAO * (0.72 + 0.42 * dirGlow);
                   const s = clamp01(raw);
 
                   kindBuf[idx] = 1;
@@ -1048,7 +1043,7 @@
         targetCtx.save();
         targetCtx.lineCap = 'round';
         targetCtx.lineJoin = 'round';
-        const baseWidth = Math.max(1.1, FONT_SIZE * 0.105);
+        const baseWidth = Math.max(1.35, FONT_SIZE * 0.13);
         const r = CONTOUR_RGB[0], g = CONTOUR_RGB[1], b = CONTOUR_RGB[2];
 
         for (let p = 0; p < petalContours.length; p++) {
@@ -1067,7 +1062,7 @@
             const mIdx = mr * COLS + mc;
             if (petalIdBuf[mIdx] !== pid && mDepth > zbuf[mIdx] + 0.014) continue;
 
-            const alpha = 0.68 * fadeIn * Math.min(a.uFade, bPt.uFade);
+            const alpha = 0.88 * fadeIn * Math.min(a.uFade, bPt.uFade);
             if (alpha <= 0.06) continue;
 
             targetCtx.strokeStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
@@ -1139,8 +1134,10 @@
         crispCtx.textBaseline = 'middle';
         crispCtx.font = `600 ${FONT_SIZE}px "JetBrains Mono", "SF Mono", Menlo, monospace`;
 
+        let roseFadeIn = 0;
         if (t < DISSOLVE_START) {
           const fadeIn = rasterizeRose(t, centerOffsetY);
+          roseFadeIn = fadeIn;
           if (fadeIn > 0) {
             const gridStartX = (W - COLS * CELL_W) * 0.5 + CELL_W * 0.5;
             const gridStartY = (H - ROWS * CELL_H) * 0.5 + CELL_H * 0.5 + centerOffsetY;
@@ -1159,9 +1156,6 @@
                 crispCtx.fillText(WORD[charBuf[idx]], x, y);
               }
             }
-
-            // Silky 3D petal contours on top of letters (also participates in neon bloom!)
-            drawPetalContours(crispCtx, fadeIn);
           }
         } else {
           if (!dissolveInitialized) {
@@ -1217,8 +1211,13 @@
         ctx.drawImage(glowMidCanvas, 0, 0, W, H);
         ctx.restore();
 
-        // Crisp foreground letters & contours
+        // Crisp foreground letters
         ctx.drawImage(crispCanvas, 0, 0, W, H);
+
+        // Dark velvety 3D petal contours drawn after bloom so they stay deep, crisp, and never wash out
+        if (t < DISSOLVE_START && roseFadeIn > 0) {
+          drawPetalContours(ctx, roseFadeIn);
+        }
 
         if (FIXED_T === null) {
           requestAnimationFrame(frame);
