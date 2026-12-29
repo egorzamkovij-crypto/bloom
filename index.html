@@ -412,7 +412,7 @@
         `<span class="kw">import</span> <span class="var">math</span>`,
         `<span class="kw">from</span> <span class="var">bloom</span> <span class="kw">import</span> <span class="fn">Screen</span>, <span class="fn">mix</span>, <span class="fn">ease</span>`,
         `<span class="var">WORD</span> <span class="op">=</span> <span class="str">"${escapedPhrase} "</span>`,
-        `<span class="var">LAYERS</span> <span class="op">=</span> [(<span class="num">3</span>, <span class="num">.30</span>), (<span class="num">4</span>, <span class="num">.42</span>), (<span class="num">5</span>, <span class="num">.55</span>), (<span class="num">5</span>, <span class="num">.67</span>), (<span class="num">6</span>, <span class="num">.80</span>)]`,
+        `<span class="var">LAYERS</span> <span class="op">=</span> [(<span class="num">3</span>,<span class="num">.27</span>),(<span class="num">4</span>,<span class="num">.37</span>),(<span class="num">5</span>,<span class="num">.48</span>),(<span class="num">5</span>,<span class="num">.60</span>),(<span class="num">5</span>,<span class="num">.72</span>),(<span class="num">6</span>,<span class="num">.83</span>),(<span class="num">6</span>,<span class="num">.92</span>)]`,
         ``,
         `<span class="kw">def</span> <span class="fn">petal</span>(<span class="var">layer</span>, <span class="var">i</span>, <span class="var">u</span>, <span class="var">v</span>, <span class="var">bloom</span>):`,
         `    <span class="var">k</span>, <span class="var">length</span> <span class="op">=</span> <span class="var">LAYERS</span>[<span class="var">layer</span>]`,
@@ -509,6 +509,9 @@
       let shadeBuf = new Uint8Array(0);
       let kindBuf = new Uint8Array(0);
       let petalIdBuf = new Int16Array(0);
+      let depthTierBuf = new Uint8Array(0);
+      let shadeTmpBuf = new Uint8Array(0);
+      let DEPTH_FONTS = ['', '', ''];
 
       function getViewportSize() {
         if (window.visualViewport) {
@@ -540,10 +543,10 @@
         glowFarCanvas.width = Math.max(16, Math.floor(W / 8));
         glowFarCanvas.height = Math.max(16, Math.floor(H / 8));
 
-        // Adaptive sampling steps so iPhones stay locked at buttery 60 FPS
+        // Adaptive sampling steps so iPhones stay locked at buttery 60 FPS with 7 lush layers
         const isSmallMobile = Math.min(W, H) < 520;
-        U_STEPS = isSmallMobile ? 32 : 38;
-        V_STEPS = isSmallMobile ? 24 : 30;
+        U_STEPS = isSmallMobile ? 28 : 34;
+        V_STEPS = isSmallMobile ? 22 : 26;
         spineR = new Float32Array(U_STEPS + 1);
         spineZ = new Float32Array(U_STEPS + 1);
         spineNR = new Float32Array(U_STEPS + 1);
@@ -555,6 +558,12 @@
         CELL_W = FONT_SIZE * 0.60;
         CELL_H = FONT_SIZE * 0.98;
 
+        DEPTH_FONTS = [
+          `500 ${(FONT_SIZE * 0.86).toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`,
+          `600 ${FONT_SIZE.toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`,
+          `700 ${(FONT_SIZE * 1.13).toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`,
+        ];
+
         COLS = Math.max(46, Math.min(126, Math.floor(W / CELL_W)));
         ROWS = Math.max(34, Math.min(84, Math.floor(H / CELL_H)));
 
@@ -562,8 +571,10 @@
         zbuf = new Float32Array(total);
         charBuf = new Int16Array(total);
         shadeBuf = new Uint8Array(total);
+        shadeTmpBuf = new Uint8Array(total);
         kindBuf = new Uint8Array(total);
         petalIdBuf = new Int16Array(total);
+        depthTierBuf = new Uint8Array(total);
       }
 
       window.addEventListener('resize', resize);
@@ -573,25 +584,37 @@
       }
       resize();
 
-      // --- Exact Rose Geometry matching the video's LAYERS = [(3, .30), (4, .42), (5, .55), (5, .67), (6, .80)] ---
+      // --- Deep Volumetric 7-Layer Rose Geometry (34 sculpted petals, deep chalice profile) ---
       const LAYERS = [
-        { k: 3, len: 0.34, r0: 0.085, z0: 0.12,  wScale: 0.54, cup: 0.28, curlMax: 0.52, tiltMax: 0.34, phase: 0.25 },
-        { k: 4, len: 0.46, r0: 0.115, z0: 0.07,  wScale: 0.52, cup: 0.26, curlMax: 0.66, tiltMax: 0.58, phase: 1.05 },
-        { k: 5, len: 0.59, r0: 0.140, z0: 0.01,  wScale: 0.50, cup: 0.23, curlMax: 0.80, tiltMax: 0.84, phase: 0.48 },
-        { k: 5, len: 0.72, r0: 0.160, z0: -0.05, wScale: 0.49, cup: 0.20, curlMax: 0.94, tiltMax: 1.06, phase: 1.12 },
-        { k: 6, len: 0.84, r0: 0.175, z0: -0.11, wScale: 0.48, cup: 0.18, curlMax: 1.04, tiltMax: 1.24, phase: 0.22 },
+        { k: 3, len: 0.27, r0: 0.055, z0:  0.24, wScale: 0.62, cup: 0.44, curlMax: 0.44, tiltMax: 0.24, phase: 0.15 },
+        { k: 4, len: 0.37, r0: 0.085, z0:  0.19, wScale: 0.58, cup: 0.40, curlMax: 0.60, tiltMax: 0.44, phase: 1.05 },
+        { k: 5, len: 0.48, r0: 0.115, z0:  0.12, wScale: 0.55, cup: 0.36, curlMax: 0.76, tiltMax: 0.68, phase: 0.42 },
+        { k: 5, len: 0.60, r0: 0.145, z0:  0.04, wScale: 0.53, cup: 0.33, curlMax: 0.92, tiltMax: 0.92, phase: 1.18 },
+        { k: 5, len: 0.72, r0: 0.170, z0: -0.05, wScale: 0.52, cup: 0.29, curlMax: 1.08, tiltMax: 1.14, phase: 0.28 },
+        { k: 6, len: 0.83, r0: 0.190, z0: -0.14, wScale: 0.50, cup: 0.26, curlMax: 1.22, tiltMax: 1.34, phase: 0.86 },
+        { k: 6, len: 0.92, r0: 0.205, z0: -0.23, wScale: 0.48, cup: 0.23, curlMax: 1.36, tiltMax: 1.50, phase: 0.34 },
       ];
 
       const STAMENS = [
-        { x:  0.000, y:  0.000, z: 0.10, phase: 0.0 },
-        { x:  0.032, y:  0.016, z: 0.09, phase: 1.5 },
-        { x: -0.028, y:  0.022, z: 0.09, phase: 3.1 },
-        { x:  0.010, y: -0.030, z: 0.08, phase: 4.7 },
+        { x:  0.000, y:  0.000, z: 0.25, phase: 0.0 },
+        { x:  0.030, y:  0.015, z: 0.23, phase: 1.5 },
+        { x: -0.026, y:  0.020, z: 0.23, phase: 3.1 },
+        { x:  0.009, y: -0.028, z: 0.22, phase: 4.7 },
+        { x: -0.014, y: -0.018, z: 0.24, phase: 2.3 },
       ];
 
-      const LX = -0.58, LY = 0.38, LZ = 0.72;
+      // Key light (upper front-left) + Blinn-Phong half-vector + rim back-light
+      const LX = -0.55, LY = 0.48, LZ = 0.68;
       const L_LEN = Math.hypot(LX, LY, LZ);
       const LIGHT = [LX / L_LEN, LY / L_LEN, LZ / L_LEN];
+
+      const HX = LIGHT[0], HY = LIGHT[1], HZ = LIGHT[2] + 1.0;
+      const H_LEN = Math.hypot(HX, HY, HZ);
+      const HALF_VEC = [HX / H_LEN, HY / H_LEN, HZ / H_LEN];
+
+      const RX = 0.62, RY = -0.35, RZ = -0.70;
+      const R_LEN = Math.hypot(RX, RY, RZ);
+      const RIM_LIGHT = [RX / R_LEN, RY / R_LEN, RZ / R_LEN];
 
       function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
       function mix(a, b, t) { return a + (b - a) * t; }
@@ -618,13 +641,13 @@
         for (let ui = 1; ui <= U_STEPS; ui++) {
           const u = ui / U_STEPS;
           const uMid = (ui - 0.5) / U_STEPS;
-          const aMid = tilt + curlAmt * uMid * uMid;
+          const aMid = tilt + curlAmt * Math.pow(uMid, 1.85);
           r += ds * Math.sin(aMid);
           z += ds * Math.cos(aMid);
           spineR[ui] = r;
           spineZ[ui] = z;
 
-          const a = tilt + curlAmt * u * u;
+          const a = tilt + curlAmt * Math.pow(u, 1.85);
           spineNR[ui] = -Math.cos(a);
           spineNZ[ui] = Math.sin(a);
         }
@@ -708,6 +731,7 @@
               y: py,
               ch: WORD[charBuf[idx]],
               color: kind === 2 ? GOLD_LUT[shadeBuf[idx] & 3] : COLOR_LUT[shadeBuf[idx]],
+              tier: depthTierBuf[idx],
             });
           }
         }
@@ -716,15 +740,17 @@
         for (let i = 0; i < raw.length; i++) {
           const r = raw[i];
           const rightness = (r.x - minX) / span;
+          const parallax = 0.84 + r.tier * 0.16;
           const delay = (1 - rightness) * 1.15 + Math.random() * 0.28;
           particles.push({
             x: r.x,
             y: r.y,
-            vx: 8 + Math.random() * 24,
+            vx: (8 + Math.random() * 24) * parallax,
             vy: (Math.random() - 0.52) * 14,
-            accelX: 52 + Math.random() * 34,
+            accelX: (52 + Math.random() * 34) * parallax,
             ch: r.ch,
             color: r.color,
+            tier: r.tier,
             delay,
             alpha: 1,
             fadeRate: 0.48 + Math.random() * 0.26,
@@ -822,29 +848,33 @@
         zbuf.fill(1e9);
         kindBuf.fill(0);
         petalIdBuf.fill(-1);
+        depthTierBuf.fill(1);
         petalContours = [];
         if (bloom <= 0.002) return 0;
 
         const yaw = -t * 0.45 + userYaw;
-        const pitch = 0.24 + Math.sin(t * 0.55) * 0.05 + userPitch;
+        // Three-quarter hero 3D angle (~30 deg) reveals full chalice depth and stacked petal volume
+        const pitch = 0.52 + Math.sin(t * 0.55) * 0.07 + userPitch;
         const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
         const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
 
         const availH = H - (codeVisible ? 155 : 32);
-        const scale = Math.min(W, availH) * 0.45;
+        const scale = Math.min(W, availH) * 0.43;
         const cx = COLS * 0.5;
         const cy = ROWS * 0.5;
         const aspectX = 1 / CELL_W;
         const aspectY = 1 / CELL_H;
-        const camDist = 3.4;
+        // Stronger 3D perspective foreshortening: near petals loom forward, back petals recede
+        const camDist = 2.58;
 
         const gridStartX = (W - COLS * CELL_W) * 0.5;
         const gridStartY = (H - ROWS * CELL_H) * 0.5 + centerOffsetY;
+        const lastLayerIdx = LAYERS.length - 1;
         let globalPetalId = 0;
 
         for (let li = 0; li < LAYERS.length; li++) {
           const cfg = LAYERS[li];
-          const bloomT = (t - 0.50 - (4 - li) * 0.05) / 4.0;
+          const bloomT = (t - 0.50 - (lastLayerIdx - li) * 0.045) / 4.0;
           const layerBloom = easeOutCubic(bloomT);
           const openFast = easeOutQuart(bloomT * 1.35);
           if (layerBloom <= 0.002) continue;
@@ -856,6 +886,7 @@
             const phi = (2 * Math.PI * i) / cfg.k + cfg.phase;
             const cosPhi = Math.cos(phi);
             const sinPhi = Math.sin(phi);
+            const rufflePhase = pid * 1.73;
 
             const leftPts = SHOW_CONTOUR ? [] : null;
             const rightPts = SHOW_CONTOUR ? [] : null;
@@ -870,34 +901,44 @@
 
               const sinU = Math.sin(Math.PI * Math.pow(u, 0.72));
               const widthOpen = 0.54 + 0.46 * layerBloom;
-              const halfW = cfg.len * cfg.wScale * Math.pow(Math.max(0, sinU), 0.52) * widthOpen;
+              const halfW = cfg.len * cfg.wScale * Math.pow(Math.max(0, sinU), 0.50) * widthOpen;
 
-              const baseAO = 0.08 + 0.92 * Math.pow(clamp01((u - 0.12) / 0.56), 1.15);
-              const innerRimBoost = li <= 1 ? Math.pow(u, 3.0) * 0.42 : 0;
+              // Deep velvety shadow at petal base & inner crevices, bright toward curled crest
+              const baseAO = 0.05 + 0.95 * Math.pow(clamp01((u - 0.10) / 0.58), 1.32);
+              const layerDepthBoost = 0.84 + 0.16 * (li / lastLayerIdx);
+              const innerRimBoost = li <= 2 ? Math.pow(u, 2.8) * (0.48 - li * 0.08) : 0;
               const uFade = smoothstep(0.18, 0.45, u);
+              const uPow22 = Math.pow(u, 2.2);
+              const uPow28 = Math.pow(u, 2.8);
 
               for (let vi = 0; vi <= V_STEPS; vi++) {
                 const v = (vi / V_STEPS) * 2 - 1;
                 const v2 = v * v;
 
-                const cupIn = cfg.cup * cfg.len * v2 * sinU * (0.55 + 0.45 * layerBloom);
-                const rimRoll = (1 - 0.4 * v2) * 0.045 * cfg.len * Math.pow(u, 3.2) * layerBloom;
+                // Deep spoon cupping + outward recurved petal lip + organic sculptural ruffle
+                const cupIn = cfg.cup * cfg.len * v2 * sinU * (0.58 + 0.42 * layerBloom);
+                const rimRoll = (1 - 0.34 * v2) * 0.085 * cfg.len * uPow28 * layerBloom;
+                const ruffle = 0.020 * cfg.len * Math.sin(v * Math.PI * 1.85 + rufflePhase) * uPow22 * layerBloom;
 
-                const localR = sr + snr * (cupIn - rimRoll);
-                const localZ = sz + snz * (cupIn - rimRoll);
+                const offsetN = cupIn - rimRoll + ruffle;
+                const localR = sr + snr * offsetN;
+                const localZ = sz + snz * offsetN;
                 const localL = v * halfW;
 
                 const wx = localR * cosPhi - localL * sinPhi;
                 const wy = localR * sinPhi + localL * cosPhi;
                 const wz = localZ;
 
-                const dCupDv = 2 * cfg.cup * cfg.len * v * sinU / Math.max(0.05, halfW);
-                const rollTilt = Math.pow(u, 2.6) * 0.42;
+                // Analytical surface normal including cup, recurved lip, and organic ruffle
+                const dCupDv = 2 * cfg.cup * cfg.len * v * sinU * (0.58 + 0.42 * layerBloom);
+                const dRuffleDv = 0.020 * cfg.len * (Math.PI * 1.85) * Math.cos(v * Math.PI * 1.85 + rufflePhase) * uPow22 * layerBloom;
+                const dOffDv = (dCupDv + dRuffleDv) / Math.max(0.05, halfW);
+                const rollTilt = Math.pow(u, 2.4) * 0.54 * layerBloom;
                 const nrBase = snr * (1 - rollTilt) + snz * rollTilt;
                 const nzBase = snz * (1 - rollTilt) - snr * rollTilt;
-                const lLen = Math.hypot(nrBase, -dCupDv, nzBase) || 1;
+                const lLen = Math.hypot(nrBase, -dOffDv, nzBase) || 1;
                 const nR = nrBase / lLen;
-                const nL = -dCupDv / lLen;
+                const nL = -dOffDv / lLen;
                 const nZ = nzBase / lLen;
 
                 const wnx = nR * cosPhi - nL * sinPhi;
@@ -967,18 +1008,34 @@
                   const sny = fny * flip;
                   const snz2 = fnz * flip;
 
+                  // Key diffuse + Blinn-Phong silky specular + back rim light + Fresnel edge glow
                   const diffuse = Math.max(0, snx * LIGHT[0] + sny * LIGHT[1] + snz2 * LIGHT[2]);
-                  const rim = Math.pow(1 - Math.min(1, Math.abs(snz2)), 1.8) * 0.58;
-                  const dirGlow = clamp01(0.55 - px * 0.36 + py * 0.14);
-                  const lipGlow = Math.pow(u, 3.0) * 0.36 * (0.30 + 0.70 * diffuse);
+                  const specDot = Math.max(0, snx * HALF_VEC[0] + sny * HALF_VEC[1] + snz2 * HALF_VEC[2]);
+                  const specular = Math.pow(specDot, 13) * 0.44 * (0.35 + 0.65 * u);
+                  const backRim = Math.max(0, snx * RIM_LIGHT[0] + sny * RIM_LIGHT[1] + snz2 * RIM_LIGHT[2]) * 0.16;
+                  const fresnel = Math.pow(1 - Math.min(1, Math.abs(snz2)), 2.0) * 0.54;
+                  const dirGlow = clamp01(0.54 - px * 0.34 + py * 0.16);
+                  const lipGlow = Math.pow(u, 3.0) * 0.40 * (0.30 + 0.70 * diffuse);
 
-                  // Keep natural 3D lighting so the dark velvet contour carves out each petal cleanly
-                  const raw = (0.06 + 0.58 * diffuse + rim * (0.35 + 0.65 * dirGlow) + lipGlow + innerRimBoost * (0.45 + 0.55 * diffuse)) * baseAO * (0.72 + 0.42 * dirGlow);
+                  // Depth-based atmospheric perspective: near petals shine vividly, far petals recede
+                  const depthNorm = clamp01((3.56 - depth) / 1.58);
+                  const depthAtten = 0.56 + 0.52 * depthNorm;
+
+                  const raw = (
+                    0.04 +
+                    0.54 * diffuse +
+                    specular +
+                    backRim +
+                    fresnel * (0.32 + 0.68 * dirGlow) +
+                    lipGlow +
+                    innerRimBoost * (0.42 + 0.58 * diffuse)
+                  ) * baseAO * layerDepthBoost * depthAtten;
+
                   const s = clamp01(raw);
-
                   kindBuf[idx] = 1;
                   shadeBuf[idx] = Math.min(63, Math.floor(s * 63));
                   charBuf[idx] = (col + row * 3) % WORD.length;
+                  depthTierBuf[idx] = depthNorm < 0.38 ? 0 : depthNorm < 0.72 ? 1 : 2;
                 }
               }
             }
@@ -989,6 +1046,38 @@
                 pid,
                 pts: leftPts.concat(tipPts, rightPts),
               });
+            }
+          }
+        }
+
+        // --- Screen-Space Petal-Overlap Cast Shadows (Z-Buffer SSAO) ---
+        // Darkens crevices where a closer petal overlaps a deeper petal, carving dramatic 3D depth!
+        shadeTmpBuf.set(shadeBuf);
+        for (let row = 1; row < ROWS - 1; row++) {
+          const rowOff = row * COLS;
+          for (let col = 1; col < COLS - 1; col++) {
+            const idx = rowOff + col;
+            if (kindBuf[idx] !== 1) continue;
+            const z = zbuf[idx];
+            const pid = petalIdBuf[idx];
+
+            let occ = 0;
+            // Check 4 cardinal + key-light-facing diagonal neighbors
+            const n0 = idx - 1;
+            const n1 = idx + 1;
+            const n2 = idx - COLS;
+            const n3 = idx + COLS;
+            const n4 = idx - COLS - 1; // toward upper-left key light
+
+            if (petalIdBuf[n0] !== pid && zbuf[n0] < z - 0.032) occ += 1.0;
+            if (petalIdBuf[n1] !== pid && zbuf[n1] < z - 0.032) occ += 0.85;
+            if (petalIdBuf[n2] !== pid && zbuf[n2] < z - 0.032) occ += 1.0;
+            if (petalIdBuf[n3] !== pid && zbuf[n3] < z - 0.032) occ += 0.85;
+            if (petalIdBuf[n4] !== pid && zbuf[n4] < z - 0.028) occ += 1.25;
+
+            if (occ > 0) {
+              const shadowFactor = Math.max(0.46, 1 - occ * 0.16);
+              shadeBuf[idx] = Math.max(1, Math.floor(shadeTmpBuf[idx] * shadowFactor));
             }
           }
         }
@@ -1023,6 +1112,7 @@
               const pulse = 0.5 + 0.5 * Math.sin(t * 3.5 + st.phase);
               shadeBuf[idx] = Math.min(3, Math.floor(pulse * 4));
               charBuf[idx] = (col + row * 3) % WORD.length;
+              depthTierBuf[idx] = 2;
             }
           }
         }
@@ -1062,11 +1152,12 @@
             const mIdx = mr * COLS + mc;
             if (petalIdBuf[mIdx] !== pid && mDepth > zbuf[mIdx] + 0.014) continue;
 
-            const alpha = 0.88 * fadeIn * Math.min(a.uFade, bPt.uFade);
+            const depthFactor = clamp01((3.56 - mDepth) / 1.58);
+            const alpha = (0.55 + 0.40 * depthFactor) * fadeIn * Math.min(a.uFade, bPt.uFade);
             if (alpha <= 0.06) continue;
 
             targetCtx.strokeStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
-            targetCtx.lineWidth = baseWidth;
+            targetCtx.lineWidth = baseWidth * (0.72 + 0.55 * depthFactor);
             targetCtx.beginPath();
             targetCtx.moveTo(a.sx, a.sy);
             targetCtx.lineTo(bPt.sx, bPt.sy);
@@ -1123,7 +1214,7 @@
           }
         }
 
-        // Pure black canvas
+        // Pure black canvas + subtle volumetric radial core halo for 3D atmosphere
         ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, W, H);
@@ -1132,17 +1223,29 @@
         crispCtx.clearRect(0, 0, W, H);
         crispCtx.textAlign = 'center';
         crispCtx.textBaseline = 'middle';
-        crispCtx.font = `600 ${FONT_SIZE}px "JetBrains Mono", "SF Mono", Menlo, monospace`;
 
         let roseFadeIn = 0;
         if (t < DISSOLVE_START) {
           const fadeIn = rasterizeRose(t, centerOffsetY);
           roseFadeIn = fadeIn;
           if (fadeIn > 0) {
+            // Soft atmospheric volumetric halo behind the rose
+            const haloR = Math.min(W, H) * 0.42;
+            const haloX = W * 0.5;
+            const haloY = H * 0.5 + centerOffsetY;
+            const midStop = activeStops[3];
+            const grad = ctx.createRadialGradient(haloX, haloY, haloR * 0.05, haloX, haloY, haloR);
+            grad.addColorStop(0, `rgba(${midStop[0]},${midStop[1]},${midStop[2]},${(0.16 * fadeIn).toFixed(3)})`);
+            grad.addColorStop(0.55, `rgba(${midStop[0]},${midStop[1]},${midStop[2]},${(0.05 * fadeIn).toFixed(3)})`);
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+
             const gridStartX = (W - COLS * CELL_W) * 0.5 + CELL_W * 0.5;
             const gridStartY = (H - ROWS * CELL_H) * 0.5 + CELL_H * 0.5 + centerOffsetY;
             crispCtx.globalAlpha = fadeIn;
 
+            let currentTier = -1;
             for (let row = 0; row < ROWS; row++) {
               const rowOff = row * COLS;
               const y = gridStartY + row * CELL_H;
@@ -1150,6 +1253,12 @@
                 const idx = rowOff + col;
                 const kind = kindBuf[idx];
                 if (kind === 0) continue;
+
+                const tier = depthTierBuf[idx];
+                if (tier !== currentTier) {
+                  crispCtx.font = DEPTH_FONTS[tier];
+                  currentTier = tier;
+                }
 
                 const x = gridStartX + col * CELL_W;
                 crispCtx.fillStyle = kind === 2 ? GOLD_LUT[shadeBuf[idx] & 3] : COLOR_LUT[shadeBuf[idx]];
@@ -1166,9 +1275,14 @@
 
           const dissolveElapsed = t - DISSOLVE_START;
           const stepDt = FIXED_T !== null ? 0 : dt;
+          let currentTier = -1;
 
           for (let i = 0; i < particles.length; i++) {
             const p = particles[i];
+            if (p.tier !== currentTier) {
+              crispCtx.font = DEPTH_FONTS[p.tier];
+              currentTier = p.tier;
+            }
             if (FIXED_T !== null) {
               const activeT = Math.max(0, dissolveElapsed - p.delay);
               const px = p.x + p.vx * activeT + 0.5 * p.accelX * activeT * activeT;
