@@ -383,10 +383,6 @@
 
       const themeObj = PALETTES[THEME] || PALETTES.pink;
       const activeStops = themeObj.stops;
-      const CONTOUR_DARK_RGB = themeObj.contour;
-      const CONTOUR_GLOW_RGB = activeStops[4];
-      const CONTOUR_RIM_RGB = activeStops[5];
-      const CONTOUR_CORE_RGB = activeStops[6];
 
       function samplePalette(t) {
         const clamped = Math.max(0, Math.min(1, t));
@@ -415,7 +411,7 @@
         `<span class="kw">import</span> <span class="var">math</span>`,
         `<span class="kw">from</span> <span class="var">bloom</span> <span class="kw">import</span> <span class="fn">Screen</span>, <span class="fn">mix</span>, <span class="fn">ease</span>`,
         `<span class="var">WORD</span> <span class="op">=</span> <span class="str">"${escapedPhrase} "</span>`,
-        `<span class="var">LAYERS</span> <span class="op">=</span> [(<span class="num">3</span>,<span class="num">.27</span>),(<span class="num">4</span>,<span class="num">.37</span>),(<span class="num">5</span>,<span class="num">.48</span>),(<span class="num">5</span>,<span class="num">.60</span>),(<span class="num">5</span>,<span class="num">.72</span>),(<span class="num">6</span>,<span class="num">.83</span>),(<span class="num">6</span>,<span class="num">.92</span>)]`,
+        `<span class="var">LAYERS</span> <span class="op">=</span> [(<span class="num">3</span>, <span class="num">.30</span>), (<span class="num">4</span>, <span class="num">.42</span>), (<span class="num">5</span>, <span class="num">.55</span>), (<span class="num">5</span>, <span class="num">.67</span>), (<span class="num">6</span>, <span class="num">.80</span>)]`,
         ``,
         `<span class="kw">def</span> <span class="fn">petal</span>(<span class="var">layer</span>, <span class="var">i</span>, <span class="var">u</span>, <span class="var">v</span>, <span class="var">bloom</span>):`,
         `    <span class="var">k</span>, <span class="var">length</span> <span class="op">=</span> <span class="var">LAYERS</span>[<span class="var">layer</span>]`,
@@ -511,10 +507,10 @@
       let charBuf = new Int16Array(0);
       let shadeBuf = new Uint8Array(0);
       let kindBuf = new Uint8Array(0);
+      let kindTmpBuf = new Uint8Array(0);
       let petalIdBuf = new Int16Array(0);
-      let depthTierBuf = new Uint8Array(0);
       let shadeTmpBuf = new Uint8Array(0);
-      let DEPTH_FONTS = ['', '', ''];
+      let uBuf = new Float32Array(0);
 
       function getViewportSize() {
         if (window.visualViewport) {
@@ -546,10 +542,10 @@
         glowFarCanvas.width = Math.max(16, Math.floor(W / 8));
         glowFarCanvas.height = Math.max(16, Math.floor(H / 8));
 
-        // Adaptive sampling steps so iPhones stay locked at buttery 60 FPS with 7 lush layers
+        // Adaptive sampling steps so iPhones stay locked at buttery 60 FPS
         const isSmallMobile = Math.min(W, H) < 520;
-        U_STEPS = isSmallMobile ? 28 : 34;
-        V_STEPS = isSmallMobile ? 22 : 26;
+        U_STEPS = isSmallMobile ? 32 : 38;
+        V_STEPS = isSmallMobile ? 26 : 30;
         spineR = new Float32Array(U_STEPS + 1);
         spineZ = new Float32Array(U_STEPS + 1);
         spineNR = new Float32Array(U_STEPS + 1);
@@ -557,18 +553,12 @@
 
         const availH = H - (codeVisible ? 155 : 40);
         const minDim = Math.min(W, availH);
-        FONT_SIZE = Math.max(9.2, Math.min(14.5, minDim / 40));
-        CELL_W = FONT_SIZE * 0.60;
-        CELL_H = FONT_SIZE * 0.98;
+        FONT_SIZE = Math.max(9.0, Math.min(13.8, minDim / 42));
+        CELL_W = FONT_SIZE * 0.61;
+        CELL_H = FONT_SIZE * 0.96;
 
-        DEPTH_FONTS = [
-          `500 ${(FONT_SIZE * 0.86).toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`,
-          `600 ${FONT_SIZE.toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`,
-          `700 ${(FONT_SIZE * 1.13).toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`,
-        ];
-
-        COLS = Math.max(46, Math.min(126, Math.floor(W / CELL_W)));
-        ROWS = Math.max(34, Math.min(84, Math.floor(H / CELL_H)));
+        COLS = Math.max(48, Math.min(128, Math.floor(W / CELL_W)));
+        ROWS = Math.max(36, Math.min(88, Math.floor(H / CELL_H)));
 
         const total = COLS * ROWS;
         zbuf = new Float32Array(total);
@@ -576,8 +566,9 @@
         shadeBuf = new Uint8Array(total);
         shadeTmpBuf = new Uint8Array(total);
         kindBuf = new Uint8Array(total);
+        kindTmpBuf = new Uint8Array(total);
         petalIdBuf = new Int16Array(total);
-        depthTierBuf = new Uint8Array(total);
+        uBuf = new Float32Array(total);
       }
 
       window.addEventListener('resize', resize);
@@ -587,37 +578,31 @@
       }
       resize();
 
-      // --- Deep Volumetric 7-Layer Rose Geometry (34 sculpted petals, deep chalice profile) ---
+      // --- Iconic 5-Layer Sculpted Rose Geometry: LAYERS = [(3,.30), (4,.42), (5,.55), (5,.67), (6,.80)] ---
+      // Slightly separated plump cupped petals so natural black crevices carve every petal cleanly in 3D
       const LAYERS = [
-        { k: 3, len: 0.27, r0: 0.055, z0:  0.24, wScale: 0.62, cup: 0.44, curlMax: 0.44, tiltMax: 0.24, phase: 0.15 },
-        { k: 4, len: 0.37, r0: 0.085, z0:  0.19, wScale: 0.58, cup: 0.40, curlMax: 0.60, tiltMax: 0.44, phase: 1.05 },
-        { k: 5, len: 0.48, r0: 0.115, z0:  0.12, wScale: 0.55, cup: 0.36, curlMax: 0.76, tiltMax: 0.68, phase: 0.42 },
-        { k: 5, len: 0.60, r0: 0.145, z0:  0.04, wScale: 0.53, cup: 0.33, curlMax: 0.92, tiltMax: 0.92, phase: 1.18 },
-        { k: 5, len: 0.72, r0: 0.170, z0: -0.05, wScale: 0.52, cup: 0.29, curlMax: 1.08, tiltMax: 1.14, phase: 0.28 },
-        { k: 6, len: 0.83, r0: 0.190, z0: -0.14, wScale: 0.50, cup: 0.26, curlMax: 1.22, tiltMax: 1.34, phase: 0.86 },
-        { k: 6, len: 0.92, r0: 0.205, z0: -0.23, wScale: 0.48, cup: 0.23, curlMax: 1.36, tiltMax: 1.50, phase: 0.34 },
+        { k: 3, len: 0.34, r0: 0.080, z0:  0.16, wScale: 0.48, cup: 0.34, curlMax: 0.56, tiltMax: 0.34, phase: 0.25 },
+        { k: 4, len: 0.46, r0: 0.115, z0:  0.10, wScale: 0.47, cup: 0.32, curlMax: 0.72, tiltMax: 0.58, phase: 1.05 },
+        { k: 5, len: 0.59, r0: 0.145, z0:  0.02, wScale: 0.46, cup: 0.29, curlMax: 0.88, tiltMax: 0.84, phase: 0.48 },
+        { k: 5, len: 0.72, r0: 0.165, z0: -0.06, wScale: 0.45, cup: 0.26, curlMax: 1.02, tiltMax: 1.08, phase: 1.12 },
+        { k: 6, len: 0.84, r0: 0.185, z0: -0.14, wScale: 0.44, cup: 0.23, curlMax: 1.14, tiltMax: 1.28, phase: 0.22 },
       ];
 
       const STAMENS = [
-        { x:  0.000, y:  0.000, z: 0.25, phase: 0.0 },
-        { x:  0.030, y:  0.015, z: 0.23, phase: 1.5 },
-        { x: -0.026, y:  0.020, z: 0.23, phase: 3.1 },
-        { x:  0.009, y: -0.028, z: 0.22, phase: 4.7 },
-        { x: -0.014, y: -0.018, z: 0.24, phase: 2.3 },
+        { x:  0.000, y:  0.000, z: 0.15, phase: 0.0 },
+        { x:  0.032, y:  0.016, z: 0.14, phase: 1.5 },
+        { x: -0.028, y:  0.022, z: 0.14, phase: 3.1 },
+        { x:  0.010, y: -0.030, z: 0.13, phase: 4.7 },
       ];
 
-      // Key light (upper front-left) + Blinn-Phong half-vector + rim back-light
-      const LX = -0.55, LY = 0.48, LZ = 0.68;
+      // Strong directional key light from the left/upper-left (white-pink left side, deep velvet right side)
+      const LX = -0.72, LY = 0.36, LZ = 0.59;
       const L_LEN = Math.hypot(LX, LY, LZ);
       const LIGHT = [LX / L_LEN, LY / L_LEN, LZ / L_LEN];
 
       const HX = LIGHT[0], HY = LIGHT[1], HZ = LIGHT[2] + 1.0;
       const H_LEN = Math.hypot(HX, HY, HZ);
       const HALF_VEC = [HX / H_LEN, HY / H_LEN, HZ / H_LEN];
-
-      const RX = 0.62, RY = -0.35, RZ = -0.70;
-      const R_LEN = Math.hypot(RX, RY, RZ);
-      const RIM_LIGHT = [RX / R_LEN, RY / R_LEN, RZ / R_LEN];
 
       function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
       function mix(a, b, t) { return a + (b - a) * t; }
@@ -734,7 +719,6 @@
               y: py,
               ch: WORD[charBuf[idx]],
               color: kind === 2 ? GOLD_LUT[shadeBuf[idx] & 3] : COLOR_LUT[shadeBuf[idx]],
-              tier: depthTierBuf[idx],
             });
           }
         }
@@ -743,17 +727,15 @@
         for (let i = 0; i < raw.length; i++) {
           const r = raw[i];
           const rightness = (r.x - minX) / span;
-          const parallax = 0.84 + r.tier * 0.16;
           const delay = (1 - rightness) * 1.15 + Math.random() * 0.28;
           particles.push({
             x: r.x,
             y: r.y,
-            vx: (8 + Math.random() * 24) * parallax,
+            vx: 8 + Math.random() * 24,
             vy: (Math.random() - 0.52) * 14,
-            accelX: (52 + Math.random() * 34) * parallax,
+            accelX: 52 + Math.random() * 34,
             ch: r.ch,
             color: r.color,
-            tier: r.tier,
             delay,
             alpha: 1,
             fadeRate: 0.48 + Math.random() * 0.26,
@@ -843,41 +825,34 @@
         targetPitch = 0;
       });
 
-      // Reusable contour list collected during rasterizeRose
-      let petalContours = [];
-
-      function rasterizeRose(t, centerOffsetY) {
+      function rasterizeRose(t) {
         const bloom = easeOutCubic((t - 0.50) / 4.1);
         zbuf.fill(1e9);
         kindBuf.fill(0);
         petalIdBuf.fill(-1);
-        depthTierBuf.fill(1);
-        petalContours = [];
+        uBuf.fill(0);
         if (bloom <= 0.002) return 0;
 
         const yaw = -t * 0.45 + userYaw;
-        // Three-quarter hero 3D angle (~30 deg) reveals full chalice depth and stacked petal volume
-        const pitch = 0.52 + Math.sin(t * 0.55) * 0.07 + userPitch;
+        // Front-facing swirling rose angle matching the reference bloom.py video
+        const pitch = 0.22 + Math.sin(t * 0.55) * 0.045 + userPitch;
         const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
         const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
 
         const availH = H - (codeVisible ? 155 : 32);
-        const scale = Math.min(W, availH) * 0.43;
+        const scale = Math.min(W, availH) * 0.455;
         const cx = COLS * 0.5;
         const cy = ROWS * 0.5;
         const aspectX = 1 / CELL_W;
         const aspectY = 1 / CELL_H;
-        // Stronger 3D perspective foreshortening: near petals loom forward, back petals recede
-        const camDist = 2.58;
+        const camDist = 3.1;
 
-        const gridStartX = (W - COLS * CELL_W) * 0.5;
-        const gridStartY = (H - ROWS * CELL_H) * 0.5 + centerOffsetY;
         const lastLayerIdx = LAYERS.length - 1;
         let globalPetalId = 0;
 
         for (let li = 0; li < LAYERS.length; li++) {
           const cfg = LAYERS[li];
-          const bloomT = (t - 0.50 - (lastLayerIdx - li) * 0.045) / 4.0;
+          const bloomT = (t - 0.50 - (lastLayerIdx - li) * 0.05) / 4.0;
           const layerBloom = easeOutCubic(bloomT);
           const openFast = easeOutQuart(bloomT * 1.35);
           if (layerBloom <= 0.002) continue;
@@ -889,11 +864,6 @@
             const phi = (2 * Math.PI * i) / cfg.k + cfg.phase;
             const cosPhi = Math.cos(phi);
             const sinPhi = Math.sin(phi);
-            const rufflePhase = pid * 1.73;
-
-            const leftPts = SHOW_CONTOUR ? [] : null;
-            const rightPts = SHOW_CONTOUR ? [] : null;
-            const tipPts = SHOW_CONTOUR ? [] : null;
 
             for (let ui = 1; ui <= U_STEPS; ui++) {
               const u = (ui / U_STEPS) * 0.96;
@@ -903,27 +873,23 @@
               const snz = spineNZ[ui];
 
               const sinU = Math.sin(Math.PI * Math.pow(u, 0.72));
-              const widthOpen = 0.54 + 0.46 * layerBloom;
-              const halfW = cfg.len * cfg.wScale * Math.pow(Math.max(0, sinU), 0.50) * widthOpen;
+              const widthOpen = 0.52 + 0.48 * layerBloom;
+              const halfW = cfg.len * cfg.wScale * Math.pow(Math.max(0, sinU), 0.56) * widthOpen;
 
-              // Deep velvety shadow at petal base & inner crevices, bright toward curled crest
-              const baseAO = 0.05 + 0.95 * Math.pow(clamp01((u - 0.10) / 0.58), 1.32);
-              const layerDepthBoost = 0.84 + 0.16 * (li / lastLayerIdx);
-              const innerRimBoost = li <= 2 ? Math.pow(u, 2.8) * (0.48 - li * 0.08) : 0;
-              const uFade = smoothstep(0.18, 0.45, u);
-              const uPow22 = Math.pow(u, 2.2);
+              // Deep pitch-dark velvet base inside the rose heart, blooming brightly toward curled lip
+              const baseAO = 0.04 + 0.96 * Math.pow(clamp01((u - 0.14) / 0.56), 1.35);
+              // Inner layers catch bright white-pink crescent highlights along their curled top edges
+              const innerRimBoost = li <= 2 ? Math.pow(u, 2.8) * (0.64 - li * 0.14) : 0;
               const uPow28 = Math.pow(u, 2.8);
 
               for (let vi = 0; vi <= V_STEPS; vi++) {
                 const v = (vi / V_STEPS) * 2 - 1;
                 const v2 = v * v;
 
-                // Deep spoon cupping + outward recurved petal lip + organic sculptural ruffle
-                const cupIn = cfg.cup * cfg.len * v2 * sinU * (0.58 + 0.42 * layerBloom);
-                const rimRoll = (1 - 0.34 * v2) * 0.085 * cfg.len * uPow28 * layerBloom;
-                const ruffle = 0.020 * cfg.len * Math.sin(v * Math.PI * 1.85 + rufflePhase) * uPow22 * layerBloom;
+                const cupIn = cfg.cup * cfg.len * v2 * sinU * (0.55 + 0.45 * layerBloom);
+                const rimRoll = (1 - 0.36 * v2) * 0.068 * cfg.len * uPow28 * layerBloom;
 
-                const offsetN = cupIn - rimRoll + ruffle;
+                const offsetN = cupIn - rimRoll;
                 const localR = sr + snr * offsetN;
                 const localZ = sz + snz * offsetN;
                 const localL = v * halfW;
@@ -932,16 +898,13 @@
                 const wy = localR * sinPhi + localL * cosPhi;
                 const wz = localZ;
 
-                // Analytical surface normal including cup, recurved lip, and organic ruffle
-                const dCupDv = 2 * cfg.cup * cfg.len * v * sinU * (0.58 + 0.42 * layerBloom);
-                const dRuffleDv = 0.020 * cfg.len * (Math.PI * 1.85) * Math.cos(v * Math.PI * 1.85 + rufflePhase) * uPow22 * layerBloom;
-                const dOffDv = (dCupDv + dRuffleDv) / Math.max(0.05, halfW);
-                const rollTilt = Math.pow(u, 2.4) * 0.54 * layerBloom;
+                const dCupDv = 2 * cfg.cup * cfg.len * v * sinU * (0.55 + 0.45 * layerBloom) / Math.max(0.05, halfW);
+                const rollTilt = Math.pow(u, 2.4) * 0.50 * layerBloom;
                 const nrBase = snr * (1 - rollTilt) + snz * rollTilt;
                 const nzBase = snz * (1 - rollTilt) - snr * rollTilt;
-                const lLen = Math.hypot(nrBase, -dOffDv, nzBase) || 1;
+                const lLen = Math.hypot(nrBase, -dCupDv, nzBase) || 1;
                 const nR = nrBase / lLen;
-                const nL = -dOffDv / lLen;
+                const nL = -dCupDv / lLen;
                 const nZ = nzBase / lLen;
 
                 const wnx = nR * cosPhi - nL * sinPhi;
@@ -968,122 +931,109 @@
                 if (depth <= 0.3) continue;
                 const persp = (camDist / depth) * scale;
 
-                const colF = cx + px * persp * aspectX;
-                const rowF = cy - py * persp * aspectY;
-                const col = Math.round(colF);
-                const row = Math.round(rowF);
+                const col = Math.round(cx + px * persp * aspectX);
+                const row = Math.round(cy - py * persp * aspectY);
                 if (col < 0 || col >= COLS || row < 0 || row >= ROWS) continue;
-
-                // Collect smooth 3D perimeter points for petal contours (full silhouette from base to tip)
-                if (SHOW_CONTOUR) {
-                  if ((vi === 0 || vi === V_STEPS) && u >= 0.12) {
-                    const pt = {
-                      sx: gridStartX + (colF + 0.5) * CELL_W,
-                      sy: gridStartY + (rowF + 0.5) * CELL_H,
-                      col,
-                      row,
-                      depth,
-                      uFade: smoothstep(0.10, 0.32, u),
-                      pid,
-                    };
-                    if (vi === 0) leftPts.push(pt);
-                    else rightPts.push(pt);
-                  } else if (ui === U_STEPS) {
-                    tipPts.push({
-                      sx: gridStartX + (colF + 0.5) * CELL_W,
-                      sy: gridStartY + (rowF + 0.5) * CELL_H,
-                      col,
-                      row,
-                      depth,
-                      uFade: 1,
-                      pid,
-                    });
-                  }
-                }
 
                 const idx = row * COLS + col;
                 if (depth < zbuf[idx]) {
                   zbuf[idx] = depth;
                   petalIdBuf[idx] = pid;
+                  uBuf[idx] = u;
 
                   const flip = fnz < 0 ? -1 : 1;
                   const snx = fnx * flip;
                   const sny = fny * flip;
                   const snz2 = fnz * flip;
 
-                  // Key diffuse + Blinn-Phong silky specular + back rim light + Fresnel edge glow
+                  // Dramatic left-side studio key light (bright white-pink left, deep dark crimson right)
                   const diffuse = Math.max(0, snx * LIGHT[0] + sny * LIGHT[1] + snz2 * LIGHT[2]);
                   const specDot = Math.max(0, snx * HALF_VEC[0] + sny * HALF_VEC[1] + snz2 * HALF_VEC[2]);
-                  const specular = Math.pow(specDot, 13) * 0.46 * (0.35 + 0.65 * u);
-                  const backRim = Math.max(0, snx * RIM_LIGHT[0] + sny * RIM_LIGHT[1] + snz2 * RIM_LIGHT[2]) * 0.18;
-                  const fresnel = Math.pow(1 - Math.min(1, Math.abs(snz2)), 2.0) * 0.56;
-                  const dirGlow = clamp01(0.54 - px * 0.34 + py * 0.16);
-                  const lipGlow = Math.pow(u, 2.8) * 0.44 * (0.30 + 0.70 * diffuse);
-
-                  // Concave cup-valley shading: deeper velvet trough inside each petal, brighter curved walls
-                  const cupValley = 0.74 + 0.26 * v2;
-
-                  // Depth-based atmospheric perspective: near petals shine vividly, far petals recede
-                  const depthNorm = clamp01((3.56 - depth) / 1.58);
-                  const depthAtten = 0.52 + 0.56 * depthNorm;
+                  const specular = Math.pow(specDot, 10) * 0.42 * (0.30 + 0.70 * u);
+                  const fresnel = Math.pow(1 - Math.min(1, Math.abs(snz2)), 1.9) * 0.50;
+                  // Strong left-to-right light falloff just like the video
+                  const leftLight = clamp01(0.58 - px * 0.62 + py * 0.16);
+                  const lipGlow = Math.pow(u, 2.8) * 0.48 * (0.28 + 0.72 * leftLight);
 
                   const raw = (
-                    0.03 +
-                    0.54 * diffuse +
+                    0.04 +
+                    0.62 * diffuse +
                     specular +
-                    backRim +
-                    fresnel * (0.32 + 0.68 * dirGlow) +
+                    fresnel * (0.25 + 0.75 * leftLight) +
                     lipGlow +
-                    innerRimBoost * (0.42 + 0.58 * diffuse)
-                  ) * baseAO * cupValley * layerDepthBoost * depthAtten;
+                    innerRimBoost * (0.45 + 0.55 * leftLight)
+                  ) * baseAO * (0.42 + 0.78 * leftLight);
 
                   const s = clamp01(raw);
                   kindBuf[idx] = 1;
                   shadeBuf[idx] = Math.min(63, Math.floor(s * 63));
                   charBuf[idx] = (col + row * 3) % WORD.length;
-                  depthTierBuf[idx] = depthNorm < 0.38 ? 0 : depthNorm < 0.72 ? 1 : 2;
                 }
               }
-            }
-
-            if (SHOW_CONTOUR) {
-              rightPts.reverse();
-              petalContours.push({
-                pid,
-                pts: leftPts.concat(tipPts, rightPts),
-              });
             }
           }
         }
 
-        // --- Screen-Space Petal-Overlap Cast Shadows (Z-Buffer SSAO) ---
-        // Darkens crevices where a closer petal overlaps a deeper petal, carving dramatic 3D depth!
-        shadeTmpBuf.set(shadeBuf);
-        for (let row = 1; row < ROWS - 1; row++) {
-          const rowOff = row * COLS;
-          for (let col = 1; col < COLS - 1; col++) {
-            const idx = rowOff + col;
-            if (kindBuf[idx] !== 1) continue;
-            const z = zbuf[idx];
-            const pid = petalIdBuf[idx];
+        // --- Pure-ASCII Z-Buffer Petal Silhouette Carving (ZERO vector lines!) ---
+        // 1) Carves a crisp 1-cell pitch-black shadow crevice where a front petal overlaps a back petal
+        // 2) Brightens the front petal's own curled outer rim into luminous pale-pink / white
+        if (SHOW_CONTOUR) {
+          kindTmpBuf.set(kindBuf);
+          shadeTmpBuf.set(shadeBuf);
 
-            let occ = 0;
-            // Check 4 cardinal + key-light-facing diagonal neighbors
-            const n0 = idx - 1;
-            const n1 = idx + 1;
-            const n2 = idx - COLS;
-            const n3 = idx + COLS;
-            const n4 = idx - COLS - 1; // toward upper-left key light
+          for (let row = 1; row < ROWS - 1; row++) {
+            const rowOff = row * COLS;
+            for (let col = 1; col < COLS - 1; col++) {
+              const idx = rowOff + col;
+              if (kindTmpBuf[idx] !== 1) continue;
+              const z = zbuf[idx];
+              const pid = petalIdBuf[idx];
 
-            if (petalIdBuf[n0] !== pid && zbuf[n0] < z - 0.032) occ += 1.0;
-            if (petalIdBuf[n1] !== pid && zbuf[n1] < z - 0.032) occ += 0.85;
-            if (petalIdBuf[n2] !== pid && zbuf[n2] < z - 0.032) occ += 1.0;
-            if (petalIdBuf[n3] !== pid && zbuf[n3] < z - 0.032) occ += 0.85;
-            if (petalIdBuf[n4] !== pid && zbuf[n4] < z - 0.028) occ += 1.25;
+              let frontOverlap = false;
+              let isFrontEdge = false;
 
-            if (occ > 0) {
-              const shadowFactor = Math.max(0.36, 1 - occ * 0.19);
-              shadeBuf[idx] = Math.max(1, Math.floor(shadeTmpBuf[idx] * shadowFactor));
+              const n0 = idx - 1;
+              const n1 = idx + 1;
+              const n2 = idx - COLS;
+              const n3 = idx + COLS;
+
+              // Check if a closer different petal directly borders this cell
+              if (
+                (petalIdBuf[n0] !== pid && zbuf[n0] < z - 0.042) ||
+                (petalIdBuf[n1] !== pid && zbuf[n1] < z - 0.042) ||
+                (petalIdBuf[n2] !== pid && zbuf[n2] < z - 0.042) ||
+                (petalIdBuf[n3] !== pid && zbuf[n3] < z - 0.042)
+              ) {
+                frontOverlap = true;
+              }
+
+              // Check if this cell is the outer lip/silhouette of a front petal overlapping a deeper petal
+              if (
+                (petalIdBuf[n0] !== pid && zbuf[n0] > z + 0.045) ||
+                (petalIdBuf[n1] !== pid && zbuf[n1] > z + 0.045) ||
+                (petalIdBuf[n2] !== pid && zbuf[n2] > z + 0.045) ||
+                (petalIdBuf[n3] !== pid && zbuf[n3] > z + 0.045)
+              ) {
+                isFrontEdge = true;
+              }
+
+              if (frontOverlap) {
+                // Carve crisp pure-black 1-cell ASCII gap around overlapping front petal!
+                kindBuf[idx] = 0;
+              } else if (isFrontEdge && uBuf[idx] > 0.42) {
+                // Crisp luminous silk highlight on the front petal's curled rim
+                const boost = Math.round(10 + 12 * uBuf[idx]);
+                shadeBuf[idx] = Math.min(63, shadeTmpBuf[idx] + boost);
+              } else {
+                // Soft dark velvet shadow 2 cells deep behind an overlapping petal
+                const f0 = col > 1 && petalIdBuf[idx - 2] !== pid && zbuf[idx - 2] < z - 0.055;
+                const f1 = col < COLS - 2 && petalIdBuf[idx + 2] !== pid && zbuf[idx + 2] < z - 0.055;
+                const f2 = row > 1 && petalIdBuf[idx - COLS * 2] !== pid && zbuf[idx - COLS * 2] < z - 0.055;
+                const f3 = row < ROWS - 2 && petalIdBuf[idx + COLS * 2] !== pid && zbuf[idx + COLS * 2] < z - 0.055;
+                if (f0 || f1 || f2 || f3) {
+                  shadeBuf[idx] = Math.max(1, Math.floor(shadeTmpBuf[idx] * 0.48));
+                }
+              }
             }
           }
         }
@@ -1105,7 +1055,7 @@
             const py = ry * cosP - rz * sinP;
             const pz = ry * sinP + rz * cosP;
 
-            const depth = camDist - pz - 0.10;
+            const depth = camDist - pz - 0.12;
             const persp = (camDist / depth) * scale;
             const col = Math.round(cx + px * persp * aspectX);
             const row = Math.round(cy - py * persp * aspectY);
@@ -1118,135 +1068,11 @@
               const pulse = 0.5 + 0.5 * Math.sin(t * 3.5 + st.phase);
               shadeBuf[idx] = Math.min(3, Math.floor(pulse * 4));
               charBuf[idx] = (col + row * 3) % WORD.length;
-              depthTierBuf[idx] = 2;
             }
           }
         }
 
         return clamp01((t - 0.45) / 0.85);
-      }
-
-      // Draw strictly Z-tested 3-layer 3D petal contours (dark separation trench + soft neon halo + crisp silk rim)
-      function drawPetalContours(targetCtx, fadeIn) {
-        if (!SHOW_CONTOUR || petalContours.length === 0) return;
-
-        function isEdgeVisible(pt) {
-          const idx = pt.row * COLS + pt.col;
-          if (petalIdBuf[idx] === pt.pid) return true;
-          if (pt.depth <= zbuf[idx] + 0.055) return true;
-          // Check immediate neighbors so rounded-cell edge samples never drop out prematurely
-          if (pt.col > 0 && petalIdBuf[idx - 1] === pt.pid) return true;
-          if (pt.col < COLS - 1 && petalIdBuf[idx + 1] === pt.pid) return true;
-          if (pt.row > 0 && petalIdBuf[idx - COLS] === pt.pid) return true;
-          if (pt.row < ROWS - 1 && petalIdBuf[idx + COLS] === pt.pid) return true;
-          return false;
-        }
-
-        function isMidpointVisible(a, bPt, pid) {
-          const mc = Math.round((a.col + bPt.col) * 0.5);
-          const mr = Math.round((a.row + bPt.row) * 0.5);
-          if (mc < 0 || mc >= COLS || mr < 0 || mr >= ROWS) return false;
-          const mDepth = (a.depth + bPt.depth) * 0.5;
-          const mIdx = mr * COLS + mc;
-          return petalIdBuf[mIdx] === pid || mDepth <= zbuf[mIdx] + 0.055;
-        }
-
-        // Compute average depth per petal and sort back-to-front so nearer petals cleanly overdraw deeper ones
-        for (let p = 0; p < petalContours.length; p++) {
-          const pts = petalContours[p].pts;
-          let sumD = 0;
-          for (let k = 0; k < pts.length; k++) sumD += pts[k].depth;
-          petalContours[p].avgDepth = pts.length > 0 ? sumD / pts.length : 10;
-        }
-        petalContours.sort((a, b) => b.avgDepth - a.avgDepth);
-
-        targetCtx.save();
-        targetCtx.lineCap = 'round';
-        targetCtx.lineJoin = 'round';
-        const baseWidth = Math.max(1.3, FONT_SIZE * 0.125);
-        const dr = Math.round(CONTOUR_DARK_RGB[0] * 0.35);
-        const dg = Math.round(CONTOUR_DARK_RGB[1] * 0.35);
-        const db = Math.round(CONTOUR_DARK_RGB[2] * 0.35);
-        const gr = CONTOUR_GLOW_RGB[0], gg = CONTOUR_GLOW_RGB[1], gb = CONTOUR_GLOW_RGB[2];
-        const rr = CONTOUR_RIM_RGB[0], rg = CONTOUR_RIM_RGB[1], rb = CONTOUR_RIM_RGB[2];
-        const cr = CONTOUR_CORE_RGB[0], cg = CONTOUR_CORE_RGB[1], cb = CONTOUR_CORE_RGB[2];
-
-        for (let p = 0; p < petalContours.length; p++) {
-          const pts = petalContours[p].pts;
-          const pid = petalContours[p].pid;
-          if (pts.length < 2) continue;
-
-          // Split into smooth visible polyline runs
-          const runs = [];
-          let currentRun = null;
-
-          for (let k = 0; k < pts.length; k++) {
-            const pt = pts[k];
-            const vis = isEdgeVisible(pt);
-            if (vis) {
-              if (!currentRun) {
-                currentRun = [pt];
-              } else {
-                const prev = currentRun[currentRun.length - 1];
-                if (isMidpointVisible(prev, pt, pid)) {
-                  currentRun.push(pt);
-                } else {
-                  if (currentRun.length >= 2) runs.push(currentRun);
-                  currentRun = [pt];
-                }
-              }
-            } else if (currentRun) {
-              if (currentRun.length >= 2) runs.push(currentRun);
-              currentRun = null;
-            }
-          }
-          if (currentRun && currentRun.length >= 2) runs.push(currentRun);
-
-          for (let rIdx = 0; rIdx < runs.length; rIdx++) {
-            const run = runs[rIdx];
-            let sumD = 0, sumFade = 0;
-            for (let k = 0; k < run.length; k++) {
-              sumD += run[k].depth;
-              sumFade += run[k].uFade;
-            }
-            const avgD = sumD / run.length;
-            const avgFade = sumFade / run.length;
-            const depthFactor = clamp01((3.56 - avgD) / 1.58);
-            const alphaBase = fadeIn * Math.min(1, avgFade * 1.15);
-            if (alphaBase <= 0.05) continue;
-
-            const traceRun = () => {
-              targetCtx.beginPath();
-              targetCtx.moveTo(run[0].sx, run[0].sy);
-              for (let k = 1; k < run.length; k++) {
-                targetCtx.lineTo(run[k].sx, run[k].sy);
-              }
-            };
-
-            // 1) Dark velvety occlusion trench — cleanly separates overlapping petals
-            traceRun();
-            targetCtx.strokeStyle = `rgba(${dr},${dg},${db},${(0.88 * alphaBase).toFixed(3)})`;
-            targetCtx.lineWidth = baseWidth * (2.25 + 0.95 * depthFactor);
-            targetCtx.stroke();
-
-            // 2) Soft palette neon rim halo
-            traceRun();
-            targetCtx.strokeStyle = `rgba(${gr},${gg},${gb},${((0.26 + 0.34 * depthFactor) * alphaBase).toFixed(3)})`;
-            targetCtx.lineWidth = baseWidth * (1.55 + 0.70 * depthFactor);
-            targetCtx.stroke();
-
-            // 3) Crisp luminous silk contour line (brighter & bolder on front petals, softer on back petals)
-            const mixCore = depthFactor * 0.55;
-            const lr = Math.round(rr + (cr - rr) * mixCore);
-            const lg = Math.round(rg + (cg - rg) * mixCore);
-            const lb = Math.round(rb + (cb - rb) * mixCore);
-            traceRun();
-            targetCtx.strokeStyle = `rgba(${lr},${lg},${lb},${((0.48 + 0.48 * depthFactor) * alphaBase).toFixed(3)})`;
-            targetCtx.lineWidth = baseWidth * (0.78 + 0.55 * depthFactor);
-            targetCtx.stroke();
-          }
-        }
-        targetCtx.restore();
       }
 
       // --- Main Animation Loop ---
@@ -1296,7 +1122,7 @@
           }
         }
 
-        // Pure black canvas + subtle volumetric radial core halo for 3D atmosphere
+        // Pure black canvas
         ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, W, H);
@@ -1305,29 +1131,15 @@
         crispCtx.clearRect(0, 0, W, H);
         crispCtx.textAlign = 'center';
         crispCtx.textBaseline = 'middle';
+        crispCtx.font = `600 ${FONT_SIZE.toFixed(2)}px "JetBrains Mono", "SF Mono", Menlo, monospace`;
 
-        let roseFadeIn = 0;
         if (t < DISSOLVE_START) {
-          const fadeIn = rasterizeRose(t, centerOffsetY);
-          roseFadeIn = fadeIn;
+          const fadeIn = rasterizeRose(t);
           if (fadeIn > 0) {
-            // Soft atmospheric volumetric halo behind the rose
-            const haloR = Math.min(W, H) * 0.42;
-            const haloX = W * 0.5;
-            const haloY = H * 0.5 + centerOffsetY;
-            const midStop = activeStops[3];
-            const grad = ctx.createRadialGradient(haloX, haloY, haloR * 0.05, haloX, haloY, haloR);
-            grad.addColorStop(0, `rgba(${midStop[0]},${midStop[1]},${midStop[2]},${(0.16 * fadeIn).toFixed(3)})`);
-            grad.addColorStop(0.55, `rgba(${midStop[0]},${midStop[1]},${midStop[2]},${(0.05 * fadeIn).toFixed(3)})`);
-            grad.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, W, H);
-
             const gridStartX = (W - COLS * CELL_W) * 0.5 + CELL_W * 0.5;
             const gridStartY = (H - ROWS * CELL_H) * 0.5 + CELL_H * 0.5 + centerOffsetY;
             crispCtx.globalAlpha = fadeIn;
 
-            let currentTier = -1;
             for (let row = 0; row < ROWS; row++) {
               const rowOff = row * COLS;
               const y = gridStartY + row * CELL_H;
@@ -1335,12 +1147,6 @@
                 const idx = rowOff + col;
                 const kind = kindBuf[idx];
                 if (kind === 0) continue;
-
-                const tier = depthTierBuf[idx];
-                if (tier !== currentTier) {
-                  crispCtx.font = DEPTH_FONTS[tier];
-                  currentTier = tier;
-                }
 
                 const x = gridStartX + col * CELL_W;
                 crispCtx.fillStyle = kind === 2 ? GOLD_LUT[shadeBuf[idx] & 3] : COLOR_LUT[shadeBuf[idx]];
@@ -1350,21 +1156,16 @@
           }
         } else {
           if (!dissolveInitialized) {
-            rasterizeRose(DISSOLVE_START - 0.01, centerOffsetY);
+            rasterizeRose(DISSOLVE_START - 0.01);
             initWindDissolve(centerOffsetY);
             dissolveInitialized = true;
           }
 
           const dissolveElapsed = t - DISSOLVE_START;
           const stepDt = FIXED_T !== null ? 0 : dt;
-          let currentTier = -1;
 
           for (let i = 0; i < particles.length; i++) {
             const p = particles[i];
-            if (p.tier !== currentTier) {
-              crispCtx.font = DEPTH_FONTS[p.tier];
-              currentTier = p.tier;
-            }
             if (FIXED_T !== null) {
               const activeT = Math.max(0, dissolveElapsed - p.delay);
               const px = p.x + p.vx * activeT + 0.5 * p.accelX * activeT * activeT;
@@ -1401,19 +1202,14 @@
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.44;
+        ctx.globalAlpha = 0.56;
         ctx.drawImage(glowFarCanvas, 0, 0, W, H);
-        ctx.globalAlpha = 0.30;
+        ctx.globalAlpha = 0.38;
         ctx.drawImage(glowMidCanvas, 0, 0, W, H);
         ctx.restore();
 
-        // Crisp foreground letters
+        // Crisp foreground ASCII letters
         ctx.drawImage(crispCanvas, 0, 0, W, H);
-
-        // Luminous 3-layer 3D petal contours (dark separation trench + glow + crisp silk rim)
-        if (t < DISSOLVE_START && roseFadeIn > 0) {
-          drawPetalContours(ctx, roseFadeIn);
-        }
 
         if (FIXED_T === null) {
           requestAnimationFrame(frame);
